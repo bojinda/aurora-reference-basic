@@ -1,0 +1,7 @@
+/dist/
+/build/
+/.env*
+/wp-config.php
+*.zip
+*.log
+__pycache__/

@@ -1,0 +1,34 @@
+Aurora Reference Basic
+Author of this distribution: Aurora Home Systems
+Copyright (C) Jordan Lafond, original Aurora application code
+
+The Aurora-owned application source is distributed under the GNU General
+Public License, version 3 or (at your option) any later version. See LICENSE.
+The program comes without warranty, including implied warranties of
+merchantability or fitness for a particular purpose.
+
+Jordan Lafond owns the original code shared with Aurora Reference Lite and
+Aurora Reference Professional. TCRC Contract Assistant is the historical
+predecessor under the same copyright owner. Basic adapts Lite 0.9.30's
+structured answer, citation and Luna evidence-selection contracts and prompts,
+WordPress views, JavaScript and
+stylesheets, and the Professional activation guard. Historical releases
+retain their original terms.
+
+Basic's single-source structural preparation adapts the Aurora-owned Contract
+Chunker code bundled in Lite at d339c019ae72dc143088722c270615d3bf34e7e7.
+Jordan Lafond licenses that owner-controlled code for Aurora under
+GPL-3.0-or-later. The original Contract Chunker release retains its terms.
+
+The Unicode 16.0.0 normalization, case-folding and character classification
+data in resources/unicode-16.json are generated from the Unicode data bundled
+with CPython 3.14. See https://www.unicode.org/versions/Unicode16.0.0/ and
+resources/unicode-LICENSE.txt (Unicode License V3).
+
+The cl100k_base mergeable-rank vocabulary is the exact MIT-licensed data
+qualified with Lite 0.9.30. The original OpenAI MIT notice accompanies it in
+resources/cl100k_base-LICENSE.txt. This distribution implements the ordinary
+encoding in PHP and includes no Python or native Tiktoken runtime. Upstream
+encoding definition and license clarification:
+https://github.com/openai/tiktoken/blob/0.12.0/tiktoken_ext/openai_public.py
+https://github.com/openai/tiktoken/issues/92
