@@ -4,6 +4,9 @@ namespace Aurora\Reference\Basic;
 
 defined('ABSPATH') || exit;
 
+/** Only deterministic inconsistencies in successfully read index rows qualify. */
+final class IndexDamage extends \RuntimeException {}
+
 final class WpIndex
 {
     // Experimental resource bounds for B1. Qualify them on representative hosts.
@@ -162,21 +165,14 @@ final class WpIndex
         }
     }
 
-    public function complete(string $index, int $count, array $profile, int $generation): void
+    public function complete(string $index, int $count, array $profile, int $generation, array $documents = []): void
     {
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Verify contiguous staged positions and vector widths.
-        $width = $this->db->get_row($this->db->prepare(
-            'SELECT COUNT(*) AS total, MIN(position) AS first_position, MAX(position) AS last_position,
-                SUM(CAST(profile AS BINARY)=CAST(%s AS BINARY) AND input_sha256<>%s) AS compatible_rows,
-                MIN(OCTET_LENGTH(vector)) AS min_width, MAX(OCTET_LENGTH(vector)) AS max_width
-                FROM %i WHERE index_id=%s', $profile['identity'], '', $this->passages(), $index
-        ), ARRAY_A);
-        $expectedWidth = 4 * intdiv(4 * $profile['dimensions'] + 2, 3);
-        if (!$width || $count !== (int) $width['total'] || (int) $width['first_position'] !== 1 ||
-            (int) $width['last_position'] !== $count || (int) $width['compatible_rows'] !== $count || (int) $width['min_width'] !== $expectedWidth ||
-            (int) $width['max_width'] !== $expectedWidth) {
+        if ($count < 1 || $count > self::MAX_PASSAGES) {
             throw new \RuntimeException('The snapshot is incomplete.');
         }
+        // Re-read the staged payload, including rows written by earlier requests.
+        $this->validateRows($index, $documents, ['profile' => $profile['identity'],
+            'dimensions' => $profile['dimensions'], 'passage_count' => $count, 'position_ceiling' => 0]);
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Commit only while this build is selected.
         $result = $this->db->query($this->db->prepare(
             'INSERT INTO %i (index_id,model,profile,dimensions,passage_count)
@@ -189,7 +185,8 @@ final class WpIndex
             throw new \RuntimeException('The snapshot could not be completed.');
         }
         $manifest = $this->manifest($index);
-        if ((int) $manifest['passage_count'] !== $count || !self::matchesProfile($manifest, $profile, false)) {
+        if ($manifest['storage_id'] !== '' || (int) $manifest['position_ceiling'] !== 0 ||
+            (int) $manifest['passage_count'] !== $count || !self::matchesProfile($manifest, $profile, false)) {
             throw new \RuntimeException('The snapshot does not match its approved profile.');
         }
     }
@@ -215,8 +212,8 @@ final class WpIndex
             throw new \RuntimeException('The completed index no longer matches the incremental plan.');
         }
         $this->verifyMembership($pending, $changed, true);
+        $this->validateRows($storage, $retained, $old);
         $remove = $this->verifyMembership($storage, $retained);
-        $this->validateRetained($storage, $retained, $old);
         if ($remove !== []) {
             $placeholders = implode(',', array_fill(0, count($remove), '%s'));
             $write("DELETE FROM %i WHERE index_id=%s AND document_id IN ($placeholders)", $this->passages(), $storage, ...$remove);
@@ -257,34 +254,68 @@ final class WpIndex
         return array_keys($old);
     }
 
-    /** Recheck retained payloads in bounded pages before the selector changes. */
-    private function validateRetained(string $storage, array $retained, array $manifest): void
+    public function verifyActive(string $index, array $documents, array $profile): void
     {
-        $position = 0;
+        $manifest = $this->manifest($index);
+        if (!self::matchesProfile($manifest, $profile)) {
+            throw new \RuntimeException('The published profile changed.');
+        }
+        $this->validateRows($manifest['storage_id'] ?: $index, $documents, $manifest);
+    }
+
+    private function validateRows(string $storage, array $documents, array $manifest): void
+    {
+        foreach ($this->rows($storage, $manifest, $documents) as [$row]) {
+            Vector::validateStored($row['vector'], (int) $manifest['dimensions']);
+        }
+    }
+
+    /** Sparse publications can still contain withdrawn rows. Only selected revisions must be present. */
+    private function rows(string $storage, array $manifest, array $documents): iterable
+    {
+        $cursor = -1;
+        $seen = 0;
+        $count = (int) $manifest['passage_count'];
+        $ceiling = (int) $manifest['position_ceiling'];
+        $remaining = array_column($documents, 'passages', 'revision');
         do {
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Read bounded pages under the publication lock.
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Read the selected storage in bounded pages.
             $rows = $this->db->get_results($this->db->prepare(
                 'SELECT position,document_id,citation_id,input_sha256,profile,evidence,vector FROM %i
                  WHERE index_id=%s AND position>%d ORDER BY position LIMIT %d',
-                $this->passages(), $storage, $position, self::PAGE_SIZE
+                $this->passages(), $storage, $cursor, self::PAGE_SIZE
             ), ARRAY_A);
-            if ($this->db->last_error !== '') {
-                throw new \RuntimeException('Could not read the retained index.');
+            if ($this->db->last_error !== '' || !is_array($rows)) {
+                throw new \RuntimeException('Could not read the index.');
             }
             foreach ($rows as $row) {
                 $position = (int) $row['position'];
-                if (!isset($retained[$row['document_id']])) {
+                if (++$seen > $count || $position < 1 || $position <= $cursor || $position > ($ceiling ?: $count) ||
+                    (!$ceiling && $position !== $seen)) {
+                    throw new IndexDamage('Inconsistent index positions.');
+                }
+                $cursor = $position;
+                $document = $documents[$row['document_id']] ?? null;
+                if ($documents !== [] && $document === null) {
                     continue;
                 }
-                $evidence = json_decode($row['evidence'], true, 8, JSON_THROW_ON_ERROR);
+                $evidence = json_decode($row['evidence'], true, 8);
                 if ($row['profile'] !== $manifest['profile'] || !is_array($evidence) ||
                     !TextDocument::validPassage($evidence) || $evidence['document_id'] !== $row['document_id'] ||
-                    $evidence['citation_id'] !== $row['citation_id'] || $evidence['excerpt_sha256'] !== $row['input_sha256']) {
-                    throw new \RuntimeException('Invalid retained passage evidence or profile.');
+                    $evidence['citation_id'] !== $row['citation_id'] ||
+                    ($manifest['profile'] !== '' && $evidence['excerpt_sha256'] !== $row['input_sha256'])) {
+                    throw new IndexDamage('Invalid stored passage evidence or profile.');
                 }
-                Vector::validateStored($row['vector'], (int) $manifest['dimensions']);
+                if ($document !== null && ($document['revision'] !== $evidence['revision_id'] ||
+                    $document['title'] !== $evidence['title'] || --$remaining[$document['revision']] < 0)) {
+                    throw new IndexDamage('The stored passage differs from the published selection.');
+                }
+                yield [$row, $evidence];
             }
         } while (count($rows) === self::PAGE_SIZE);
+        if ($seen !== $count || array_sum($remaining) !== 0) {
+            throw new IndexDamage('The index is incomplete.');
+        }
     }
 
     /** Remove a retired snapshot in bounded steps. The selector retains its ID until done. */
@@ -414,7 +445,7 @@ final class WpIndex
 
     /** Rank authorized passages, optionally using Lite's existing text channels. */
     public function rank(string $index, array $scope, array $profile, array $query, int $limit, float $minimum,
-        ?string $question = null, ?callable $promote = null): array
+        ?string $question = null, ?callable $promote = null, array $documents = []): array
     {
         $manifest = $this->manifest($index);
         $storage = $manifest['storage_id'] ?: $index;
@@ -426,9 +457,6 @@ final class WpIndex
         if ($scope === []) {
             return [];
         }
-        $cursor = $seen = 0;
-        $count = (int) $manifest['passage_count'];
-        $sparse = (int) $manifest['position_ceiling'];
         $hits = $matches = $frequency = [];
         $eligible = 0;
         $terms = $question === null ? [] : self::lexicalTerms($question);
@@ -437,56 +465,31 @@ final class WpIndex
         $semanticLimit = $question === null ? $limit : self::RESEARCH_CANDIDATES;
         $compare = static fn (array $a, array $b): int =>
             ($b['score'] <=> $a['score']) ?: strcmp($a['citation_id'], $b['citation_id']);
-        while ($seen < $count) {
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Bounded snapshot scan, never cache the library.
-            $page = $this->db->get_results($this->db->prepare(
-                $terms === [] ?
-                    'SELECT position,document_id,citation_id,profile,vector FROM %i WHERE index_id=%s AND position>%d ORDER BY position LIMIT %d' :
-                    'SELECT position,document_id,citation_id,profile,vector,evidence FROM %i WHERE index_id=%s AND position>%d ORDER BY position LIMIT %d',
-                $this->passages(), $storage, $cursor, self::PAGE_SIZE
-            ), ARRAY_A);
-            if (!$page || $this->db->last_error !== '') {
-                throw new \RuntimeException('Incomplete index.');
+        foreach ($this->rows($storage, $manifest, $documents) as [$row, $evidence]) {
+            if (!self::allows($scope, $row['document_id'], $row['citation_id'])) {
+                Vector::validateStored($row['vector'], (int) $manifest['dimensions']);
+                continue;
             }
-            foreach ($page as $row) {
-                $position = (int) $row['position'];
-                if (++$seen > $count || $position <= $cursor || $position > ($sparse ?: $count) ||
-                    (!$sparse && $position !== $seen)) {
-                    throw new \RuntimeException('Incomplete index.');
-                }
-                $cursor = $position;
-                if (!self::allows($scope, $row['document_id'], $row['citation_id'])) {
-                    continue;
-                }
-                if ($row['profile'] !== $manifest['profile']) {
-                    throw new \RuntimeException('Stored vector profile changed.');
-                }
-                if ($terms !== []) {
-                    ++$eligible;
-                    $evidence = json_decode($row['evidence'], true, 8, JSON_THROW_ON_ERROR);
-                    if (!is_array($evidence) || !TextDocument::validPassage($evidence) ||
-                        $evidence['document_id'] !== $row['document_id'] || $evidence['citation_id'] !== $row['citation_id']) {
-                        throw new \RuntimeException('Invalid stored lexical evidence.');
-                    }
-                    $overlap = array_intersect_key($termIds, self::lexicalTerms($evidence['excerpt']));
-                    if ($overlap !== []) {
-                        // Store only matched query term IDs. No second read or retained excerpts.
-                        $matches[$row['citation_id']] = pack('n*', ...array_values($overlap));
-                        foreach ($overlap as $term) {
-                            $frequency[$term] = ($frequency[$term] ?? 0) + 1;
-                        }
+            if ($terms !== []) {
+                ++$eligible;
+                $overlap = array_intersect_key($termIds, self::lexicalTerms($evidence['excerpt']));
+                if ($overlap !== []) {
+                    // Store only matched query term IDs. No second read or retained excerpts.
+                    $matches[$row['citation_id']] = pack('n*', ...array_values($overlap));
+                    foreach ($overlap as $term) {
+                        $frequency[$term] = ($frequency[$term] ?? 0) + 1;
                     }
                 }
-                $score = Vector::score($query, $row['vector']);
-                $hit = ['citation_id' => $row['citation_id'], 'score' => $score];
-                if ($score < $minimum || (count($hits) === $semanticLimit && $compare($hit, $hits[$semanticLimit - 1]) >= 0)) {
-                    continue;
-                }
-                $hits[] = $hit;
-                usort($hits, $compare);
-                if (count($hits) > $semanticLimit) {
-                    array_pop($hits);
-                }
+            }
+            $score = Vector::score($query, $row['vector']);
+            $hit = ['citation_id' => $row['citation_id'], 'score' => $score];
+            if ($score < $minimum || (count($hits) === $semanticLimit && $compare($hit, $hits[$semanticLimit - 1]) >= 0)) {
+                continue;
+            }
+            $hits[] = $hit;
+            usort($hits, $compare);
+            if (count($hits) > $semanticLimit) {
+                array_pop($hits);
             }
         }
         if ($manifest !== $this->manifest($index)) {

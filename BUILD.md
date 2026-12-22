@@ -1,10 +1,10 @@
-# Reproduce Basic 0.5.13
+# Reproduce Basic 0.5.15
 
-Use the `source-0.5.13` Git tag or its source archive. Run these commands from the repository root with Python 3.10 or later.
+Use the `source-0.5.15` Git tag or its source archive. Run these commands from the repository root with Python 3.10 or later.
 
 ```sh
 python3 Reference_basic/build-package.py ./dist
-(cd dist && sha256sum aurora-reference-basic-0.5.13.zip aurora-reference-basic-0.5.13-source.zip)
+(cd dist && sha256sum aurora-reference-basic-0.5.15.zip aurora-reference-basic-0.5.15-source.zip)
 ```
 
 The builder runs offline using the Python standard library. It writes sorted ZIP members with fixed metadata and stored bytes. It produces the WordPress installer with one top-level `aurora-reference-basic/` folder, a corresponding source ZIP and a SHA-256 member inventory for each. Compare both archive digests with the checksum record for the package you are reviewing.

@@ -238,10 +238,11 @@ final class Library
 
     private static function validateState(mixed $state): void
     {
-        if (!is_array($state) || !in_array(array_keys($state), [
+        if (!is_array($state) || !in_array(array_keys(array_diff_key($state, ['damaged' => true])), [
                 ['active', 'documents', 'pending', 'retired'],
                 ['active', 'documents', 'pending', 'retired', 'deletion'],
             ], true) ||
+            (array_key_exists('damaged', $state) && (!is_string($state['damaged']) || $state['damaged'] !== $state['active'])) ||
             !is_array($state['documents']) || !is_array($state['retired']) || !array_is_list($state['retired']) ||
             ($state['active'] === null) !== ($state['documents'] === []) ||
             ($state['active'] !== null && (!is_string($state['active']) || !TextDocument::validId($state['active']))) ||
@@ -326,6 +327,9 @@ final class Library
     private function choose(array $before, array $after, ?array $reviewedHistory = null, ?callable $write = null): void
     {
         unset($after['generation']);
+        if ($before['active'] !== $after['active']) {
+            unset($after['damaged']);
+        }
         $generation = $before['generation'];
         $encoded = self::encode($after);
         $old = array_column($before['documents'], 'revision');
@@ -702,6 +706,9 @@ final class Library
         if (($documents[$id]['revision'] ?? null) === $revision && $this->activeIndexReady($before)) {
             throw new \RuntimeException('This revision is already published.');
         }
+        if (isset($before['damaged']) && ($documents[$id]['revision'] ?? null) !== $revision) {
+            throw new \RuntimeException('Review and rebuild the damaged published index before publishing changes.');
+        }
         $documents[$id] = ['revision' => $revision, 'title' => $row['title'], 'passages' => (int) $row['passages']] +
             ($unenforced ? ['prepared_restrictions_unenforced' => true] : []);
         self::validateDocuments($documents);
@@ -711,7 +718,7 @@ final class Library
         $after['pending'] = ['id' => $index, 'documents' => $documents, 'profile' => $profile,
             'preparation' => TextDocument::VERSION, 'approval' => $approval, 'document' => 0, 'passage' => 0, 'written' => 0, 'reused' => 0];
         $unchanged = array_intersect(array_column($documents, 'revision'), array_column($before['documents'], 'revision'));
-        if ($unchanged !== [] && usage_ledger()->supportsIndexPublication() &&
+        if (!isset($before['damaged']) && $unchanged !== [] && usage_ledger()->supportsIndexPublication() &&
             $this->index->canExtend($before['active'], $profile, (int) $row['passages'])) {
             $after['pending']['reuse_index'] = $before['active'];
         }
@@ -754,8 +761,31 @@ final class Library
 
     public function activeIndexReady(array $state): bool
     {
-        return empty($state['deletion']['prune']) &&
+        return !isset($state['damaged']) && empty($state['deletion']['prune']) &&
             $this->index->compatible($state['active'], MeteredExecution::profile()) !== null;
+    }
+
+    /** Generation-guarded so a stale reader cannot disable a replacement publication. */
+    public function recordIndexDamage(array $state): void
+    {
+        if ($state['active'] !== null && !isset($state['damaged'])) {
+            $this->choose($state, $state + ['damaged' => $state['active']]);
+        }
+    }
+
+    /** Called by the execution owner before reservation, never by session or page rendering. */
+    public function verifyResearchIndex(array $state, array $profile): void
+    {
+        if (isset($state['damaged']) || !empty($state['deletion']['prune']) ||
+            $this->state()['generation'] !== $state['generation']) {
+            throw new \RuntimeException('The published index is unavailable.');
+        }
+        try {
+            $this->index->verifyActive($state['active'], $state['documents'], $profile);
+        } catch (IndexDamage|InvalidStoredVector $error) {
+            $this->recordIndexDamage($state);
+            throw $error;
+        }
     }
 
     /** Withdraw access immediately. Surviving documents remain searchable without rebuilding. */
@@ -795,7 +825,10 @@ final class Library
         $documents = array_values($work);
         $documentIds = array_keys($work);
         $profile = $pending['profile'];
-        $active = $this->index->compatible($before['active'], $profile);
+        if (isset($before['damaged'], $pending['reuse_index'])) {
+            throw new \RuntimeException('Cancel the pending update and review the damaged index rebuild.');
+        }
+        $active = isset($before['damaged']) ? null : $this->index->compatible($before['active'], $profile);
         $metered = isset($pending['metered_actor']);
         $locations = $cachedStages = [];
         if ($metered) {
@@ -843,18 +876,24 @@ final class Library
             if ($pending['written'] !== $count) {
                 throw new \RuntimeException('The staged passage count differs from the approved plan.');
             }
-            $this->index->complete($id, $count, $profile, $before['generation']);
+            $this->index->complete($id, $count, $profile, $before['generation'], $work);
             $after['active'] = $id;
             $after['documents'] = $pending['documents'];
             $after['pending'] = null;
             if (isset($pending['reuse_index'])) {
-                usage_ledger()->publishIndex($before['generation'], function (callable $write) use ($before, $after, $id, $work): void {
-                    if ($this->unavailableSelections($after) !== []) {
-                        throw new \RuntimeException('An approved original is unavailable.');
-                    }
-                    $this->index->extend($before['active'], $id, $work, array_diff_key($after['documents'], $work), $write);
-                    $this->choose($before, $after, write:$write);
-                });
+                try {
+                    usage_ledger()->publishIndex($before['generation'], function (callable $write) use ($before, $after, $id, $work): void {
+                        if ($this->unavailableSelections($after) !== []) {
+                            throw new \RuntimeException('An approved original is unavailable.');
+                        }
+                        $this->index->extend($before['active'], $id, $work, array_diff_key($after['documents'], $work), $write);
+                        $this->choose($before, $after, write:$write);
+                    });
+                } catch (IndexDamage|InvalidStoredVector $error) {
+                    // The retained-row check has rolled back. Staging failures never mark the publication.
+                    $this->recordIndexDamage($before);
+                    throw $error;
+                }
                 return $progress;
             }
             if ($before['active'] !== null) {

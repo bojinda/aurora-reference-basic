@@ -151,6 +151,9 @@ final class ResearchRoutes
             !is_string($question) || !Research::validQuestion($question) || !is_string($scope) || !is_string($id) || !TextDocument::validId($id)) {
             return self::error('research_question', 'Choose documents and enter a question of at most 4,000 bytes.', 400);
         }
+        if (isset($state['damaged'])) {
+            return self::error('unavailable', 'Research is temporarily unavailable.', 503);
+        }
         if (!$library->activeIndexReady($state)) {
             return self::error('no_publication', 'Research is unavailable until documents are published.', 409);
         }
@@ -201,7 +204,7 @@ final class ResearchRoutes
     private static function offlineAnswer(Library $library, array $state, array $allowed, string $question,
         callable $authorize): array
     {
-        $engine = new Research($library);
+        $engine = new Research($library, $state);
         if (($direct = $engine->direct($state['active'], $allowed, $question, 6)) !== null) {
             $authorize();
             return $direct;

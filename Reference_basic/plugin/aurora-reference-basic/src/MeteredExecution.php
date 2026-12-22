@@ -42,10 +42,10 @@ final class MeteredExecution
         $generation = $state['generation'];
         $body = $this->embedding([$question]);
         $authorized();
-        if (library()->index->compatible($state['active'], $profile) === null) {
+        if (isset($state['damaged']) || library()->index->compatible($state['active'], $profile) === null) {
             throw new \RuntimeException('Publish a compatible index before using this research configuration.');
         }
-        $research = new Research(library());
+        $research = new Research(library(), $state);
         $limit = $this->openAI ? Research::OPENAI_EVIDENCE_LIMIT : 6;
         if ($this->openAI && ($direct = $research->direct($state['active'], $scope, $question, $limit)) !== null) {
             $authorized();
@@ -66,6 +66,8 @@ final class MeteredExecution
             $passes, $research, $scope, $question, $limit, $profile, $mode
         ): array {
             $this->ledger->recoverInterrupted();
+            library()->verifyResearchIndex($state, $profile);
+            $authorized();
             $this->ledger->reserve($id, 'research', $actor, $binding, [], $bounds, $generation);
             try {
                 $vectors = $this->execute($id, 0, $actor, $binding, $body, $generation, 'embedding', $authorized, false, $this->openAI);

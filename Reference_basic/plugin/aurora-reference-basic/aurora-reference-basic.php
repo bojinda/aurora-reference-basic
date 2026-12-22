@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Aurora Reference Basic
  * Description: Private document research with verifiable citations.
- * Version: 0.5.13
+ * Version: 0.5.15
  * Requires at least: 6.5
  * Requires PHP: 8.2
  * Author: Aurora Home Systems
@@ -10,13 +10,19 @@
  * License: GPL-3.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-3.0.html
  * Text Domain: aurora-reference-basic
+ *
+ * Bundled resource licenses:
+ * resources/cl100k_base.tiktoken — MIT License
+ * See resources/cl100k_base-LICENSE.txt.
+ * resources/unicode-16.json — Unicode License V3
+ * See resources/unicode-LICENSE.txt.
  */
 
 namespace Aurora\Reference\Basic;
 
 defined('ABSPATH') || exit;
 
-const VERSION = '0.5.13';
+const VERSION = '0.5.15';
 
 const OTHER_EDITIONS = [
     'aurora-reference/aurora-reference.php',

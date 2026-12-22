@@ -4,7 +4,7 @@ Tags: document research, citations
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.2
-Stable tag: 0.5.13
+Stable tag: 0.5.15
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -61,8 +61,8 @@ uses its local research path.
 == Source and builds ==
 
 * [Public source repository](https://github.com/bojinda/aurora-reference-basic)
-* [Source for version 0.5.13](https://github.com/bojinda/aurora-reference-basic/tree/source-0.5.13)
-* [Build instructions for version 0.5.13](https://github.com/bojinda/aurora-reference-basic/blob/source-0.5.13/BUILD.md)
+* [Source for version 0.5.15](https://github.com/bojinda/aurora-reference-basic/tree/source-0.5.15)
+* [Build instructions for version 0.5.15](https://github.com/bojinda/aurora-reference-basic/blob/source-0.5.15/BUILD.md)
 
 == External service and OpenAI configuration ==
 
@@ -129,6 +129,13 @@ replaces the corresponding estimate. Basic never automatically resends an
 uncertain request.
 
 == Changelog ==
+
+= 0.5.15 =
+* Check stored passages before paid research and offer a reviewed rebuild if the published index is damaged.
+
+= 0.5.14 =
+* Declare the bundled tokenizer and Unicode data licenses in the plugin header.
+* Update the corresponding source and reproducible build links.
 
 = 0.5.13 =
 * Link to the public source and reproducible build instructions.

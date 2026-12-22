@@ -14,7 +14,7 @@ final class Research
     private ?StructuralEvidence $scopedCatalogue = null;
     private array $catalogueScope = [];
 
-    public function __construct(private Library $library)
+    public function __construct(private Library $library, private ?array $publication = null)
     {
     }
 
@@ -41,9 +41,16 @@ final class Research
         if ($route['exact'] !== null && !$route['mixed']) {
             return $this->assemble($catalogue, $prepared, $scope, [], $route['exact'], $limit, $openAI);
         }
-        $hits = $this->library->index->rank($index, $scope, $profile, $query,
-            $openAI ? WpIndex::RESEARCH_CANDIDATES : $limit, $minimum, $openAI ? $question : null,
-            $openAI ? $catalogue->promote(...) : null);
+        try {
+            $hits = $this->library->index->rank($index, $scope, $profile, $query,
+                $openAI ? WpIndex::RESEARCH_CANDIDATES : $limit, $minimum, $openAI ? $question : null,
+                $openAI ? $catalogue->promote(...) : null, $this->publication['documents'] ?? []);
+        } catch (IndexDamage|InvalidStoredVector $error) {
+            if (($this->publication['active'] ?? null) === $index) {
+                $this->library->recordIndexDamage($this->publication);
+            }
+            throw $error;
+        }
         $pool = $catalogue->ranked(array_column($hits, 'citation_id'));
         return $this->assemble($catalogue, $prepared, $scope, $pool, $route['exact'] ?? [], $limit, $openAI, $diagnostics, $passes);
     }

@@ -291,6 +291,11 @@ final class DocumentAdmin
         $reviewId = self::adminInput('review');
         $replaceId = self::adminInput('replace');
         $ready = $library->activeIndexReady($state);
+        if (isset($state['damaged'])) {
+            echo '<div class="notice notice-error inline"><p>' .
+                esc_html__('The published search index is damaged. Research is unavailable. Your published documents are still selected. Review the index rebuild to restore research.', 'aurora-reference-basic') .
+                '</p></div>';
+        }
         $step = $state['pending'] ? 'Publish' :
             ($reviewId !== '' ? 'Review passages' : ($ready ? 'Ready for research' : 'Upload'));
         ?>
@@ -473,8 +478,12 @@ final class DocumentAdmin
                         $progress['retained'], $progress['reused'], $progress['written'] - $progress['reused'],
                         $progress['total'] - $progress['written']
                     )); ?></p>
-                <p>The existing publication stays available until indexing completes.</p>
-                <?php if (isset($build['metered_actor']) && usage_ledger()->indexInterrupted($build['id'])): ?>
+                <?php if (!isset($state['damaged'])): ?>
+                    <p>The existing publication stays available until indexing completes.</p>
+                <?php endif; ?>
+                <?php if (isset($state['damaged'], $build['reuse_index'])): ?>
+                    <p>Cancel this update and review the index rebuild.</p>
+                <?php elseif (isset($build['metered_actor']) && usage_ledger()->indexInterrupted($build['id'])): ?>
                     <p>Indexing stopped before all results were saved. Usage is recorded in <a href="<?php echo esc_url(dashboard_url('usage')); ?>">Usage</a>.
                         Cancel this build and review it before starting a new one.</p>
                 <?php else: ?>
@@ -736,6 +745,8 @@ final class DocumentAdmin
             <?php endif; ?>
             <?php if ($current): ?>
                 <?php self::withdrawForm($row['revision'], $state['generation']); ?>
+            <?php elseif (isset($state['damaged'])): ?>
+                <p>Rebuild the published index before publishing changes.</p>
             <?php elseif (!$state['pending'] && !$state['retired']): ?>
                 <?php self::openForm('publish', $row['revision'], '', (string) $state['generation']); ?>
                     <?php if ($restricted): ?>

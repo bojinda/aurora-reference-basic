@@ -2,7 +2,7 @@
 
 Aurora Reference Basic prepares a private text library in WordPress. Upload UTF-8 TXT or Markdown, or paste text. Review the passages in **Aurora Reference → Documents**, publish to start indexing. Use **Research** to ask the library and reopen citations. The website assistant is optional and shares the published library with the audience you select.
 
-Basic 0.5.13 supports prepared-document interchange and local preview. Ordinary file upload still accepts TXT and Markdown. Prepared imports can include the original and reviewed extraction for supported structured PDFs. **Settings → OpenAI connection** and **Usage** expose configuration for Fast, Evidence-first and Economy. Live OpenAI execution requires a configured project, administrator authorization and available allowance. See the [plugin readme](plugin/aurora-reference-basic/readme.txt) for supported formats, hosting requirements and data handling. The [OpenAI setup guide](docs/openai-setup.md) describes the provider configuration and automatic recovery.
+Basic 0.5.15 supports prepared-document interchange and local preview. Ordinary file upload still accepts TXT and Markdown. Prepared imports can include the original and reviewed extraction for supported structured PDFs. **Settings → OpenAI connection** and **Usage** expose configuration for Fast, Evidence-first and Economy. Live OpenAI execution requires a configured project, administrator authorization and available allowance. See the [plugin readme](plugin/aurora-reference-basic/readme.txt) for supported formats, hosting requirements and data handling. The [OpenAI setup guide](docs/openai-setup.md) describes the provider configuration and automatic recovery.
 
 ## Build from source
 

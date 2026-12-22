@@ -4,6 +4,8 @@ namespace Aurora\Reference\Basic;
 
 defined('ABSPATH') || exit;
 
+final class InvalidStoredVector extends \RuntimeException {}
+
 final class Vector
 {
     public const MAX_DIMENSIONS = 1536;
@@ -35,31 +37,39 @@ final class Vector
 
     public static function validateStored(string $stored, int $dimensions): void
     {
+        $sum = 0.0;
+        foreach (self::decode($stored, $dimensions) as $value) {
+            $sum += $value * $value;
+        }
+        self::checkNorm($sum);
+    }
+
+    private static function decode(string $stored, int $dimensions): array
+    {
         $binary = base64_decode($stored, true);
         if ($dimensions < 1 || $dimensions > self::MAX_DIMENSIONS ||
             $binary === false || strlen($binary) !== 4 * $dimensions || base64_encode($binary) !== $stored) {
-            throw new \RuntimeException('Invalid stored vector.');
+            throw new InvalidStoredVector('Invalid stored vector.');
         }
-        $sum = 0.0;
-        foreach (unpack('g*', $binary) as $value) {
-            $sum += $value * $value;
-        }
+        return unpack('g*', $binary);
+    }
+
+    private static function checkNorm(float $sum): void
+    {
+        // NaN and infinity also propagate into the squared norm.
         if (!is_finite($sum) || abs($sum - 1.0) > 0.000001) {
-            throw new \RuntimeException('Invalid stored vector norm.');
+            throw new InvalidStoredVector('Invalid stored vector norm.');
         }
     }
 
     public static function score(array $zeroBasedQuery, string $stored): float
     {
-        $binary = base64_decode($stored, true);
-        if ($binary === false || strlen($binary) !== 4 * count($zeroBasedQuery)) {
-            throw new \RuntimeException('Invalid stored vector.');
-        }
-        $values = unpack('g*', $binary);
-        $score = 0.0;
-        foreach ($values as $index => $value) {
+        $sum = $score = 0.0;
+        foreach (self::decode($stored, count($zeroBasedQuery)) as $index => $value) {
+            $sum += $value * $value;
             $score += $zeroBasedQuery[$index - 1] * $value;
         }
+        self::checkNorm($sum);
         if (!is_finite($score) || abs($score) > 1.000001) {
             throw new \RuntimeException('Invalid similarity.');
         }
